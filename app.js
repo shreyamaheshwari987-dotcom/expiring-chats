@@ -30,7 +30,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 let S;
 
-const newChat = o => ({ msgs: [], q: [], unread: 0, end: null, ended: null, note: true, remDays: 1, reminded: false, dis: 'Off', saved: [], admins: [], ...o });
+const newChat = o => ({ msgs: [], q: [], unread: 0, end: null, ended: null, note: true, remDays: 1, reminded: false, dis: 'Off', saved: [], admins: [], left: {}, ...o });
 
 function seed(kind) {
   const now = at(Date.now(), 9, 41);
@@ -63,7 +63,11 @@ const find = id => S.chats.find(c => c.id === id);
 const other = c => c.members.find(m => m !== S.me);
 const title = c => c.group ? c.name : nm(other(c));
 const isAdmin = c => c.admins.includes(S.me);
-const chips = c => c.msgs.filter(m => m.pics);
+// Leaving works like real WhatsApp: you keep the chat up to the moment you left, but nothing new arrives.
+const gone = c => c.left[S.me];
+const vis = c => gone(c) ? c.msgs.filter(m => m.at <= gone(c)) : c.msgs;
+const mineToSee = c => c.members.includes(S.me) || gone(c);
+const chips = c => vis(c).filter(m => m.pics);
 const media = c => chips(c).reduce((s, m) => ({ n: s.n + m.n, v: s.v + m.v }), { n: 0, v: 0 });
 const total = c => { const m = media(c); return m.n + m.v; };
 const lockDate = c => endOf(addDays(c.ended.at, 7));
@@ -73,7 +77,7 @@ function post(c, m) {
   const t = TIMERS[c.dis];
   if (m.k === 'msg' && t) m.exp = S.now + t * DAY;
   c.msgs.push({ at: S.now, id: ++S.n, ...m });
-  if (m.who !== 'me' && m.k === 'msg' && !(S.me === 'me' && here().id === c.id)) c.unread++;
+  if (m.who !== 'me' && m.k === 'msg' && c.members.includes('me') && !(S.me === 'me' && here().id === c.id)) c.unread++;
 }
 
 function makeGroup(d) {
@@ -125,11 +129,17 @@ function advance(to) {
     let next = null;
     const consider = (t, fn) => { if (t <= to && (!next || t < next.t)) next = { t, fn }; };
     for (const c of S.chats) {
+      if (c.removed) continue;
+      const ping = b => { if (c.members.includes(S.me)) banner = b; };
       if (c.q[0]) consider(c.q[0].at, () => post(c, c.q.shift()));
-      if (c.ended) consider(lockDate(c), () => { S.chats = S.chats.filter(x => x !== c); banner = { text: `The 7 days are up, so it’s gone for everyone.`, title: `${title(c)} was removed` }; });
+      if (c.ended) consider(lockDate(c), () => {
+        ping({ text: 'The 7 days are up, so it’s gone for everyone.', title: `${title(c)} was removed` });
+        // Anyone who left earlier keeps their own old copy until they delete it
+        if (Object.keys(c.left).length) Object.assign(c, { removed: true, members: [], admins: [] }); else S.chats = S.chats.filter(x => x !== c);
+      });
       else if (c.end) {
-        if (!c.reminded) consider(Math.max(remindAt(c), S.now), () => { c.reminded = true; post(c, { k: 'rem', who: 'app', end: c.end }); banner = { id: c.id, title: title(c), text: `Ends ${endWord(c)}. Save your photos before then.` }; });
-        consider(c.end, () => { closeGroup(c, 'app'); banner = { id: c.id, title: title(c), text: 'This group has ended. You can read it for 7 more days.' }; });
+        if (!c.reminded) consider(Math.max(remindAt(c), S.now), () => { c.reminded = true; post(c, { k: 'rem', who: 'app', end: c.end }); ping({ id: c.id, title: title(c), text: `Ends ${endWord(c)}. Save your photos before then.` }); });
+        consider(c.end, () => { closeGroup(c, 'app'); ping({ id: c.id, title: title(c), text: 'This group has ended. You can read it for 7 more days.' }); });
       }
     }
     if (!next) break;
@@ -140,6 +150,7 @@ function advance(to) {
 }
 const endWord = c => { const n = daysTo(c.end); return n <= 0 ? 'today' : n === 1 ? 'tomorrow' : long(c.end); };
 function chip(c, brief) {
+  if (gone(c)) return `<span class="chip off">${icon('exit', 12)}You left</span>`;
   if (c.ended) return `<span class="chip off">${icon('lock', 12)}Ended</span>`;
   if (!c.end) return '';
   const n = daysTo(c.end);
@@ -163,13 +174,14 @@ const YOU = who => who === S.me ? 'You' : who === 'app' ? 'This group' : nm(who)
 
 const VIEWS = {
   chats() {
-    const last = c => c.msgs.at(-1)?.at || 0;
-    const list = S.chats.filter(c => c.members.includes(S.me))
+    const last = c => vis(c).at(-1)?.at || 0;
+    const list = S.chats.filter(mineToSee)
       .filter(c => title(c).toLowerCase().includes(S.find.toLowerCase()))
       .filter(c => S.filter === 'All' || (S.filter === 'Unread' ? c.unread && S.me === 'me' : S.filter === 'Groups' ? c.group : c.fav))
       .sort((a, b) => last(b) - last(a));
     const when = t => { const n = daysTo(t); return n === 0 ? clock(t) : n === -1 ? 'Yesterday' : n > -7 ? show(t, { weekday: 'long' }) : short(t); };
     const prev = c => {
+      if (gone(c)) return 'You left';
       const m = c.msgs.at(-1); if (!m) return 'No messages yet';
       if (m.k === 'rem') return 'Reminder: save your photos';
       if (m.k === 'lock') return 'This group has ended';
@@ -202,8 +214,8 @@ const VIEWS = {
   },
 
   chat({ id }) {
-    const c = find(id); let day = '';
-    const rows = c.msgs.map((m, i) => {
+    const c = find(id), out = gone(c); let day = '';
+    const rows = vis(c).map((m, i) => {
       let h = ''; const d = dayName(m.at);
       if (d !== day) { day = d; h = `<div class="mid">${d}</div>`; }
       const fresh = m.id && m.id === S.fresh ? 'pop' : '';
@@ -213,7 +225,7 @@ const VIEWS = {
       if (m.k === 'rem') {
         const live = !c.ended && c.end === m.end, left = daysTo(m.end), saved = c.saved.includes(S.me), t = total(c);
         const w = left <= 0 ? 'today' : left === 1 ? 'tomorrow' : 'on ' + long(m.end);
-        return h + `<div class="rem ${live ? '' : 'old'}"><span class="be">${icon('bell', 20)}</span><div><b>${esc(c.name)} ${live ? 'ends ' + w : c.ended ? 'has ended' : 'end date changed'}</b><p>${live ? `The chat closes for everyone on ${long(m.end)} at 11:59 PM.${t ? ' Save your photos and videos before then.' : ''}` : c.ended ? `You can still read it until ${long(lockDate(c))}.` : `It was going to end ${long(m.end)}.`}</p></div>
+        return h + `<div class="rem ${live ? '' : 'old'}"><span class="be">${icon('bell', 20)}</span><div><b>${esc(c.name)} ${live ? 'ends ' + w : c.ended ? 'has ended' : 'end date changed'}</b><p>${live && out ? `It closes for everyone still in it on ${long(m.end)}.` : live && saved ? `Your photos are saved, so you’re all set. The group closes by itself ${w} at 11:59 PM. You don’t need to leave.` : live ? `The chat closes for everyone on ${long(m.end)} at 11:59 PM.${t ? ' Save your photos and videos before then.' : ''}` : c.ended ? `You can still read it until ${long(lockDate(c))}.` : `It was going to end ${long(m.end)}.`}</p></div>
         ${live && (t || isAdmin(c)) ? `<div class="acts">${t ? `<button class="btn" data-a="sheet:save">${icon(saved ? 'check' : 'down', 18)}${saved ? 'Saved' : 'Save all media'}</button>` : ''}${isAdmin(c) ? '<button class="btn ghost" data-a="sheet:end">Extend</button>' : ''}</div>` : ''}</div>`;
       }
       const mine = m.who === S.me, cnt = (m.n || 0) + (m.v || 0);
@@ -221,22 +233,22 @@ const VIEWS = {
       return h + `<div class="bub ${mine ? 'me' : ''} ${fresh}">${c.group && !mine ? `<b style="color:${P[m.who][1]}">${nm(m.who)}</b>` : ''}${pics}${esc(m.text)}<time>${clock(m.at)}</time></div>`;
     }).join('');
     const sub = c.group ? chip(c) || `<small>${c.members.map(m => m === S.me ? 'You' : nm(m)).join(', ')}</small>` : '<small>online</small>';
-    return `<div class="view"><div class="barbg">${status()}</div><div class="chead"><button class="link" data-a="back" aria-label="Back to chats" style="padding:0 4px">${icon('back')}</button><button class="title" data-a="${c.group ? 'go:info' : 'stub'}">${face(c, 40)}<span style="min-width:0"><b>${esc(title(c))}</b>${sub}</span></button>${c.ended ? '' : `<button class="round" data-a="stub" aria-label="Video call">${icon('video')}</button><button class="round" data-a="stub" aria-label="Call">${icon('phone', 22)}</button>`}</div>
-    <div class="body wall" id="wall">${rows}${typing?.id === id && typing.who !== S.me ? `<div class="bub typing" aria-label="${nm(typing.who)} is typing"><i></i><i></i><i></i></div>` : ''}</div>
-    ${c.ended ? `<div class="over"><p>This group has ended, so no one can send new messages. You can still read it until ${long(lockDate(c))}.</p><div>${isAdmin(c) ? `<button class="btn ghost" data-a="restore">${icon('restore', 18)}Restore group</button>` : ''}${total(c) ? `<button class="btn" data-a="sheet:save">${icon('down', 18)}Save all media</button>` : ''}</div></div>`
+    return `<div class="view"><div class="barbg">${status()}</div><div class="chead"><button class="link" data-a="back" aria-label="Back to chats" style="padding:0 4px">${icon('back')}</button><button class="title" data-a="${c.group ? 'go:info' : 'stub'}">${face(c, 40)}<span style="min-width:0"><b>${esc(title(c))}</b>${sub}</span></button>${c.ended || out ? '' : `<button class="round" data-a="stub" aria-label="Video call">${icon('video')}</button><button class="round" data-a="stub" aria-label="Call">${icon('phone', 22)}</button>`}</div>
+    <div class="body wall" id="wall">${rows}${out ? '<div class="mid">You left</div>' : ''}${!out && typing?.id === id && typing.who !== S.me ? `<div class="bub typing" aria-label="${nm(typing.who)} is typing"><i></i><i></i><i></i></div>` : ''}</div>
+    ${out ? '<div class="over"><p>You can’t send messages to this group because you’re no longer a member.</p><div><button class="btn ghost" data-a="alert:del">Delete chat</button></div></div>' : c.ended ? `<div class="over"><p>This group has ended, so no one can send new messages. You can still read it until ${long(lockDate(c))}.</p><div>${isAdmin(c) ? `<button class="btn ghost" data-a="restore">${icon('restore', 18)}Restore group</button>` : ''}${total(c) ? `<button class="btn" data-a="sheet:save">${icon('down', 18)}Save all media</button>` : ''}</div></div>`
       : `<form class="comp" id="comp"><button type="button" data-a="stub" aria-label="Attach">${icon('plus')}</button><input id="say" aria-label="Message" autocomplete="off" placeholder="Message" value="${esc(c.typed || '')}"><button type="${c.typed ? 'submit' : 'button'}" id="sendb" ${c.typed ? '' : 'data-a="stub"'} aria-label="${c.typed ? 'Send' : 'Voice message'}">${icon(c.typed ? 'send' : 'mic')}</button></form>`}<div class="barbg">${HOME}</div></div>`;
   },
 
   info({ id }) {
-    const c = find(id), n = c.members.length, t = total(c), left = c.end && daysTo(c.end);
+    const c = find(id), out = gone(c), n = c.members.length, t = total(c), left = c.end && daysTo(c.end);
     return `<div class="view">${status()}${nav(backBtn('Chat'), 'Group info')}
-    <div class="body"><div class="hero">${av(c.ini, c.color, 76)}<h2>${esc(c.name)}</h2><p>Group · ${n} members</p></div>
-    <p class="cap">Expiring chat</p><div class="card">${c.ended ? li('noop', 'lock', '#54656f', 'Ended', { v: `Read-only until ${short(lockDate(c))}`, go: 0 })
-      : li('sheet:end', 'hourglass', '#8f5a00', 'End date', { v: c.end ? long(c.end) : 'Off', k: c.end, sub: c.end ? (left <= 0 ? 'Last day' : plural(left, 'day') + ' left') : '' }) + (c.end ? li('sheet:remind', 'bell', '#2d6cb5', 'Reminder', { v: c.remDays === 7 ? '1 week before' : plural(c.remDays, 'day') + ' before' }) : '')}</div>
+    <div class="body"><div class="hero">${av(c.ini, c.color, 76)}<h2>${esc(c.name)}</h2><p>${out ? 'You’re no longer in this group' : `Group · ${n} members`}</p></div>
+    ${out ? '' : `<p class="cap">Expiring chat</p><div class="card">${c.ended ? li('noop', 'lock', '#54656f', 'Ended', { v: `Read-only until ${short(lockDate(c))}`, go: 0 })
+      : li('sheet:end', 'hourglass', '#8f5a00', 'End date', { v: c.end ? long(c.end) : 'Off', k: c.end, sub: c.end ? (left <= 0 ? 'Last day' : plural(left, 'day') + ' left') : '' }) + (c.end ? li('sheet:remind', 'bell', '#2d6cb5', 'Reminder', { v: c.remDays === 7 ? '1 week before' : plural(c.remDays, 'day') + ' before' }) : '')}</div>`}
     <p class="cap">Media</p><div class="card">${li('go:media', 'image', '#2d6cb5', 'Media, links and docs', { v: String(t) })}${t ? li('sheet:save', 'down', '#00765f', c.saved.includes(S.me) ? 'Saved to Photos' : 'Save all media', { cls: 'grn' }) : ''}</div>
-    ${c.ended ? '' : `<p class="cap">Settings</p><div class="card">${li('go:dis', 'timer', '#3b4a54', 'Disappearing messages', { v: c.dis })}</div>`}
-    <p class="cap">${n} members</p><div class="card">${c.members.map(m => `<div class="li">${av(nm(m)[0], P[m][1], 36)}<span class="t">${m === S.me ? 'You' : nm(m)}</span>${c.admins.includes(m) ? '<span class="v" style="font-size:14px">Admin</span>' : ''}</div>`).join('')}</div>
-    <div class="card" style="margin-block:20px">${isAdmin(c) && !c.ended ? li('alert:end', 'minus', '#b3261e', 'End group now', { cls: 'red', sub: `Closes the chat for all ${n} members`, go: 0 }) : ''}${li('alert:exit', 'exit', '#b3261e', 'Exit group', { cls: 'red', go: 0 })}</div></div>${HOME}</div>`;
+    ${c.ended || out ? '' : `<p class="cap">Settings</p><div class="card">${li('go:dis', 'timer', '#3b4a54', 'Disappearing messages', { v: c.dis })}</div>`}
+    ${out ? '' : `<p class="cap">${n} members</p><div class="card">${c.members.map(m => `<div class="li">${av(nm(m)[0], P[m][1], 36)}<span class="t">${m === S.me ? 'You' : nm(m)}</span>${c.admins.includes(m) ? '<span class="v" style="font-size:14px">Admin</span>' : ''}</div>`).join('')}</div>`}
+    <div class="card" style="margin-block:20px">${isAdmin(c) && !c.ended ? li('alert:end', 'minus', '#b3261e', 'End group now', { cls: 'red', sub: `Closes the chat for all ${n} members`, go: 0 }) : ''}${out ? li('alert:del', 'close', '#b3261e', 'Delete chat', { cls: 'red', go: 0 }) : li('alert:exit', 'exit', '#b3261e', 'Exit group', { cls: 'red', go: 0 })}</div></div>${HOME}</div>`;
   },
 
   dis({ id }) {
@@ -291,8 +303,9 @@ const SHEETS = {
 const ALERTS = {
   end: c => [`End “${esc(c.name)}” for everyone?`, `The chat closes for all ${c.members.length} members right away. It stays read-only for 7 days so people can save photos, then it’s removed. No “left” or “removed” messages are posted.`,
     [['endnow', 'End for everyone', 'red'], ...(total(c) ? [['savefirst', 'Save all media first', '']] : [])]],
-  exit: c => [`Exit “${esc(c.name)}”?`, isAdmin(c) && !c.ended ? 'This only removes you. The group keeps going for everyone else. If the group is done, you can end it for everyone instead.' : 'This only removes you from the group.',
+  exit: c => [`Exit “${esc(c.name)}”?`, (c.end && !c.ended ? `You don’t have to. This group closes by itself ${daysTo(c.end) <= 1 ? endWord(c) : 'on ' + long(c.end)}. ` : '') + 'If you exit, you stop getting messages, but the chat stays in your list until you delete it.',
     [['exitnow', 'Exit group', 'red'], ...(isAdmin(c) && !c.ended ? [['alert:end', 'End for everyone instead', '']] : [])]],
+  del: c => [`Delete “${esc(c.name)}”?`, 'This removes the chat and its messages from your phone only.', [['delnow', 'Delete chat', 'red']]],
 };
 
 let shownOver = '';
@@ -333,7 +346,7 @@ const drawFloat = () => {
   $('#float').innerHTML = (banner ? `<button class="bann" data-a="${c ? 'open:' + c.id : 'hush'}">${c ? face(c, 40) : av('·', '#54656f', 40)}<span><b>${esc(banner.title)}</b>${esc(banner.text)}</span></button>` : '') + (toast ? `<div class="toast">${toast.ok ? icon('check', 22) : ''}<span>${esc(toast.text)}</span></div>` : '');
 };
 let toastT, bannT;
-const say = (text, ok) => { toast = { text, ok }; clearTimeout(toastT); toastT = setTimeout(() => { toast = null; drawFloat(); }, 2600); };
+const say = (text, ok) => { toast = { text, ok }; clearTimeout(toastT); toastT = setTimeout(() => { toast = null; drawFloat(); }, 3600); };
 const later = (fn, ms) => timers.push(setTimeout(fn, ms));
 
 /* ---------------- 6. Taps ---------------- */
@@ -383,16 +396,22 @@ const DO = {
   setdis(o) { const c = target(); if (c.dis === o) return; c.dis = o; if (c.id) post(c, { k: 'sys', who: S.me, text: o === 'Off' ? 'turned off disappearing messages' : `turned on disappearing messages. New messages disappear after ${o}.` }); },
   savego() {
     const c = target(); S.sheet.busy = true;
-    later(() => { if (!c.saved.includes(S.me)) c.saved.push(S.me); S.sheet = null; say(`Saved ${plural(total(c), 'item')} to Photos`, 1); after(); draw(); }, matchMedia('(prefers-reduced-motion:reduce)').matches ? 300 : 1500);
+    later(() => { if (!c.saved.includes(S.me)) c.saved.push(S.me); S.sheet = null; say(`Saved ${plural(total(c), 'item')} to Photos.${c.end && !c.ended && !gone(c) ? ' You’re done. This group closes by itself.' : ''}`, 1); after(); draw(); }, matchMedia('(prefers-reduced-motion:reduce)').matches ? 300 : 1500);
   },
   alert(k) { S.sheet = null; S.alert = k; },
   savefirst() { S.alert = null; S.sheet = { k: 'save' }; },
   close() { S.sheet = S.alert = null; timers.forEach(clearTimeout); timers = []; typing = null; },
   endnow() { const c = target(); closeGroup(c, S.me); S.alert = null; typing = null; return toChat(c); },
-  exitnow() { const c = target(); c.members = c.members.filter(m => m !== S.me); c.admins = c.admins.filter(m => m !== S.me); if (!c.admins.length && c.members.length) c.admins = [c.members[0]]; S.alert = null; S.nav = [S.nav[0]]; say(`You left ${c.name}`); return 'pop'; },
+  exitnow() {
+    const c = target(); S.alert = null; c.left[S.me] = S.now; S.now += MIN; c.unread = S.me === 'me' ? 0 : c.unread;
+    c.members = c.members.filter(m => m !== S.me); c.admins = c.admins.filter(m => m !== S.me);
+    if (!c.admins.length && c.members.length) c.admins = [c.members[0]]; // someone has to be admin
+    return toChat(c);
+  },
+  delnow() { const c = target(); delete c.left[S.me]; if (c.removed && !Object.keys(c.left).length) S.chats = S.chats.filter(x => x !== c); S.alert = null; S.nav = [S.nav[0]]; say('Chat deleted'); return 'pop'; },
   restore() { restore(target()); say('Group restored for everyone', 1); },
   // controls outside the phone
-  as(p) { S.me = p; toast = null; S.nav = [S.nav[0]]; S.sheet = S.alert = null; const c = S.focus && find(S.focus); if (c?.members.includes(p)) S.nav.push({ v: 'chat', id: c.id }); },
+  as(p) { S.me = p; toast = null; S.nav = [S.nav[0]]; S.sheet = S.alert = null; const c = S.focus && find(S.focus); if (c && mineToSee(c)) S.nav.push({ v: 'chat', id: c.id }); },
   skip(n) { jump(at(addDays(S.now, +n), 9, 41)); },
   jump(t) { jump(+t); },
   task(i) { reset(); const t = TASKS[i]; seed(t.seed); S.task = { i: +i, taps: 0, t0: 0 }; },
@@ -424,7 +443,7 @@ function after() { const k = S.task; if (k && !k.done && TASKS[k.i].done()) { k.
 function drawPanel() {
   const cur = here().id && find(here().id);
   let c = cur?.end || cur?.ended ? cur : find(S.focus);
-  if (!c || !(c.end || c.ended)) c = S.chats.filter(x => x.end || x.ended).sort((a, b) => (a.mine ? 0 : 1) - (b.mine ? 0 : 1))[0];
+  if (!c || !(c.end || c.ended)) c = S.chats.filter(x => !x.removed && (x.end || x.ended)).sort((a, b) => (a.mine ? 0 : 1) - (b.mine ? 0 : 1))[0];
   S.focus = cur?.group ? cur.id : c?.id;
   const stop = (label, t, last) => { const past = t <= S.now; return [t, `<li class="${past ? 'done' : ''}">${past ? `<div>${label}<span>${long(t)}</span></div>` : `<button data-a="jump:${t}"><b>${label}</b><span>${long(t)}</span></button>`}</li>`]; };
   let tl = '<p class="goal">No group has an end date right now.</p>';
@@ -438,7 +457,7 @@ function drawPanel() {
   $('#controls').innerHTML = `<h2>${c ? `Skip ahead in ${esc(title(c))}` : 'Skip ahead'}</h2>${tl}<div class="row" style="margin-top:6px"><button class="pill" data-a="skip:1">1 day later</button><button class="pill" data-a="skip:7">1 week later</button></div>
   <h2>Whose phone is this?</h2><div class="seg"><button data-a="as:me" aria-pressed="${S.me === 'me'}">Shreya</button><button data-a="as:rohan" aria-pressed="${S.me === 'rohan'}">Rohan</button></div>
   <h2>Try a task from the usability test</h2><div class="tasks">${TASKS.map((t, i) => `<button class="pill" data-a="task:${i}" aria-pressed="${k?.i === i}">${t.t}</button>`).join('')}</div>
-  ${k ? `<p class="goal" role="status">${k.done ? `<b>Done in ${plural(k.taps, 'tap')} and ${plural(k.secs, 'second')}.</b>` : `${TASKS[k.i].goal} <b>${plural(k.taps, 'tap')}</b>`}</p>` : ''}
+  ${k ? `<p class="goal" role="status">${k.done ? `<b>Done in ${plural(k.taps, 'tap')} and ${plural(k.secs, 'second')}.</b>${k.i === 2 && !trip()?.ended ? ' No need to leave the group. Tap “Group closes” above to watch it end by itself.' : ''}` : `${TASKS[k.i].goal} <b>${plural(k.taps, 'tap')}</b>`}</p>` : ''}
   <div class="row" style="margin-top:14px"><button class="pill" data-a="reset">Start over</button></div>`;
 }
 
@@ -473,7 +492,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && (S.sheet |
 const fit = () => { $('#phone').style.zoom = innerWidth <= 480 ? 1 : Math.min(1, Math.max(.6, (innerHeight - 32) / 880), (innerWidth - 32) / 417); };
 addEventListener('resize', fit); fit();
 
-function start(saved) { if (saved?.S) S = saved.S; else seed(); draw(); }
+function start(saved) { if (saved?.S) { S = saved.S; S.chats.forEach(c => c.left ||= {}); } else seed(); draw(); }
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => ({ S: { ...S, sheet: null, alert: null } }));
 if (hot?.ready) hot.ready(start); else start(hot?.data);
