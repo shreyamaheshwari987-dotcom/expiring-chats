@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Expiring Chats prototype</title>
+<meta name="claude:search" content="Interactive phone prototype of Expiring Chats, a concept that lets a group chat close for everyone on a chosen date. Create a group, set or change its end date, skip ahead in time to see the reminder and the group closing, save all photos, and switch between admin and member views. Messaging app simulation, UX concept, usability test prototype.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="stage">
+  <section id="panel" aria-label="Prototype controls">
+    <h1>Expiring Chats</h1>
+    <p class="lede">Group chats that close for everyone when the trip is over.</p>
+    <div id="controls"></div>
+    <p class="fine">A student concept by Shreya Maheshwari, designed as an addition to WhatsApp. Not made by or affiliated with WhatsApp or Meta. People, messages and photos are made up.</p>
+  </section>
+  <section id="phone" aria-label="Phone">
+    <div id="glass">
+      <div id="screen"></div>
+      <div id="over"></div>
+      <div id="float" aria-live="polite"></div>
+    </div>
+  </section>
+</main>
+<script src="art.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
