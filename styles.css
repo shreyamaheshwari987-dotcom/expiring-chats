@@ -18,6 +18,8 @@ button:disabled{cursor:default}
 h1{font-size:clamp(32px,4.200vw,48px);line-height:1.05;letter-spacing:-.03em;margin:0}
 .lede{font-size:18px;margin:10px 0 0;color:#cfe5dc;max-width:32ch}
 .fine{font-size:13px;color:#a9c9be;margin:20px 0 0}
+.case{margin:20px 0 0}.case a{display:inline-flex;align-items:center;min-height:44px;color:#ffcf6b;font-weight:600;text-underline-offset:3px}
+.case+.fine{margin-top:6px}
 #panel h2{font-size:15px;font-weight:600;margin:24px 0 8px}
 .seg{display:flex;background:#0b4b3e;border-radius:12px;padding:4px}
 .seg button{flex:1;text-align:center;min-height:44px;border-radius:9px;font-size:15px;font-weight:500}
