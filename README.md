@@ -6,7 +6,9 @@ It started as my ISE 164 (Computer and Human Interaction) project at SJSU. This 
 
 ## Open it
 
-Download the folder and double-click `index.html`. There's nothing to install.
+Try it at [shreya-maheshwari.com/expiring-chats](https://www.shreya-maheshwari.com/expiring-chats), or read [the case study](https://www.shreya-maheshwari.com/projects/whatsapp-timed-groups).
+
+To run it yourself, download the folder and double-click `index.html`. There's nothing to install.
 
 ## What works
 
